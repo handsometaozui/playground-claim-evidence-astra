@@ -2,6 +2,9 @@
 from pathlib import Path
 import sys,re,os,json,argparse,hashlib,io,csv
 from collections import defaultdict,Counter
+sys.dont_write_bytecode=True
+# Isolated Python and PYTHONSAFEPATH omit the script's own directory.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from contract import load,save,dump,spec,expand,schema_issues
 from source import index,digest,norm,strings,run,render
 from graph import attach,serialize,RELATIONS,VERSION,fingerprint
@@ -32,11 +35,11 @@ def scan(args):
     if args.files:
         selected=[p for p in selected if p.relative_to(inp).as_posix() in args.files]
         need(len(selected)==len(set(args.files)),'unknown input in --files')
-    print('case',cid,'contract',dump(contract))
+    for k in args.inline:need(k in case,'unknown inline field '+k)
+    print('case',cid,'contract',dump(contract)[:3500])
     save(out/'result.json',{**spec(contract),'case_id':cid,'status':'partial','reason':'Reading sources'})
     docs,rows=index(inp,work,selected,args.ocr)
     for k in args.inline:
-        need(k in case,'unknown inline field '+k)
         d='D'+str(len(docs)+1)
         count=len(rows)
         for r in strings(case[k],'$.'+k):
@@ -60,10 +63,15 @@ def scan(args):
 
 def find(args,s,rows):
     if args.cmd=='page':
-        p=inp/next(d['file'] for d in s['docs'] if d['id']==args.doc)
+        doc=next((d for d in s['docs'] if d['id']==args.doc),None)
+        need(doc is not None,'unknown document '+args.doc)
+        p=inp/doc['file']
         need(args.page>0 and p.suffix.lower()=='.pdf','positive page and PDF required')
-        if args.layout:print(run(['pdftotext','-layout','-f',str(args.page),'-l',str(args.page),str(p),'-']).decode('utf8','replace'))
-        else:print(render(p,args.page,work/f'{args.doc}-p{args.page}'))
+        try:
+            if args.layout:print(run(['pdftotext','-layout','-f',str(args.page),'-l',str(args.page),str(p),'-']).decode('utf8','replace'))
+            else:print(render(p,args.page,work/f'{args.doc}-p{args.page}'))
+        except Exception as exc:
+            raise ValueError(f"{doc['file']} page {args.page} unavailable ({type(exc).__name__}: {str(exc)[:280]}). Inspect scan warnings, record unreadable if unresolved.") from exc
         return
     candidates=set()
     for i,r in enumerate(rows):
@@ -98,7 +106,7 @@ def locate(ref,blocks):
     need(role in ('support','context','counter','metadata','method'),'bad role '+str(role))
     e={k:r[k] for k in ('doc','section','kind','mode','location','page','bbox','column','part') if k in r}
     e.update(block=k,quote=quote,start=a,end=b,prefix=text[max(0,a-40):a],suffix=text[b:b+40],
-             block_sha256=rawhash(text),role=role,locator=ref.get('locator',''),use=ref.get('use',''))
+             block_sha256=rawhash(text),role=role,locator=norm(ref.get('locator') or ''),use=norm(ref.get('use') or ''))
     e['id']=k+'@'+str(a)+'-'+str(b)
     return e
 
@@ -274,6 +282,16 @@ def evaluate(s,rows):
     if stale or any(' metadata ' in err for err in errors):records=[]
     waiting={v.split(' ',1)[0] for v in pending}
     ready=[attach(r) for r in records if r['id'] not in waiting]
+    available={r['id'] for r in ready+gaps}
+    for q,ids in s['coverage'].items():
+        if not isinstance(ids,list):continue  # legacy free-text scope notes
+        if not ids:errors.append('empty coverage '+q)
+        for cid in ids:
+            if not isinstance(cid,str) or cid not in available:
+                errors.append('coverage '+q+' references unpublished ID '+str(cid))
+    for r in ready:
+        for cid in r.get('links',[]):
+            if cid not in available:errors.append(r['id']+' links to unpublished ID '+cid)
     audit=dict(errors=errors,pending=pending,warnings=warnings,checks=checks,blocked=blocked,
                submitted_ids=list(s['claims']),exported=[r['id'] for r in ready],gaps=[c['id'] for c in gaps],
                coverage=s['coverage'],documents=s['docs'])
@@ -284,11 +302,22 @@ def build(s,rows,write):
     errors=audit['errors']; pending=audit['pending']
     pages=serialize(ready)
     evidence=[dict(claim_id=r['id'],**e) for r in ready for e in r['evidence']]
-    limits=s['limits']+[g['id']+' '+g['why'] for g in gaps]+[r['id']+' '+str(r['uncertainty']) for r in ready if r.get('uncertainty')]+pending
+    limits=s['limits']+[g['id']+' '+str(g['why']) for g in gaps]+[r['id']+' '+str(r['uncertainty']) for r in ready if r.get('uncertainty')]+pending+errors
     main=dict(claims=ready,gaps=gaps,coverage=s['coverage'])
     library=dict(claims=ready,assertions=ready,nanopublications=ready,nanopubs=ready,main_result=main,result=main,
                  evidence=evidence,sources=docs,provenance=docs,uncertainty=limits,changes=s['changes'],gaps=gaps,
-                 coverage=s['coverage'],trig=pages['nanopubs.trig'],**{r['id']:r for r in ready})
+                 coverage=s['coverage'],trig=pages['nanopubs.trig'])
+    for r in ready+gaps:
+        library.setdefault(r['id'],r)
+        library['id:'+r['id']]=r
+    def unresolved(x):
+        if isinstance(x,str) and x.startswith('@id:') and x[1:] not in library:
+            errors.append('unresolved record '+x)
+        elif isinstance(x,dict):
+            for v in x.values():unresolved(v)
+        elif isinstance(x,list):
+            for v in x:unresolved(v)
+    unresolved(s['fields'])
     fields=spec(s['contract'])
     fields.update({k:library[k] for k in fields if k in library})
     fields.update(expand(s['fields'],library))
@@ -315,7 +344,7 @@ def build(s,rows,write):
     if status!='success' and (status!=s['status'] or data.get('status') in ('success','成功')):
         if 'status' in data:data['status']=status
         if 'reason' in data:data['reason']=' | '.join((errors+pending)[:4]) or s['reason']
-    md=[f"# {s['case_id']} · {status}",s['reason']]
+    md=[f"# {s['case_id']} · {status}",str(s['reason'] or '')]
     stream=io.StringIO()
     w=csv.writer(stream,delimiter='\t',lineterminator='\n')
     w.writerow('claim evidence role file page section location locator start end quote'.split())
@@ -330,7 +359,7 @@ def build(s,rows,write):
             cells=[r['id'],e['id'],e['role'],f,e.get('page',''),e['section'],e['location'],e['locator'],e['start'],e['end'],e['quote']]
             w.writerow(["'"+x if isinstance(x,str) and x.lstrip().startswith(('=','@','-','+')) else x for x in cells])
     md+=['## Sources']+[f"{d['id']} · {d['file']} · {d['title']} · {', '.join(map(str,d['authors']))} · {d['year']} · {d['version']} · {d['identifier'] or d.get('sha256','')}" for d in docs]
-    md+=['## Limits and unresolved items']+limits+errors
+    md+=['## Limits and unresolved items']+list(dict.fromkeys(limits+errors))
     pages.update({'review.md':'\n\n'.join(md)+'\n','evidence.tsv':stream.getvalue()})
     audit.update(status=status,result_keys=list(data),hashes={k:rawhash(v) for k,v in pages.items()})
     if write:
@@ -374,7 +403,17 @@ def main():
     inp,work,out=[args.base/k if args.base else Path('/input' if k=='input' else '/app/'+k) for k in ('input','work','output')]
     for p in work,out:p.mkdir(parents=True,exist_ok=True)
     state=work/'state.json'
-    if args.cmd=='scan':return scan(args)
+    if args.cmd=='scan':
+        try:return scan(args)
+        except (OSError,TypeError,ValueError,AttributeError,RuntimeError) as exc:
+            if not state.exists():
+                try:case=load(inp/'case.json',{})
+                except (OSError,ValueError):case={}
+                if not isinstance(case,dict):case={}
+                save(out/'result.json',{**spec(case.get('output_contract',{})),
+                    'case_id':case.get('case_id',case.get('id')),'status':'unable',
+                    'reason':str(exc),'uncertainty':['Scan failed. Check source paths, encoding and requested fields.']})
+            raise
     s=load(state);need(s,'run scan first')
     rows=load(work/'blocks.json')
     if args.cmd in ('page','find'):return find(args,s,rows)
@@ -392,4 +431,4 @@ def main():
 if __name__=='__main__':
     sys.stdout.reconfigure(encoding='utf8')
     try:main()
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,StopIteration,re.error) as e:sys.exit(f'{type(e).__name__}: {e}')
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,StopIteration,re.error,RuntimeError,IndexError,ImportError) as e:sys.exit(f'{type(e).__name__}: {e}')

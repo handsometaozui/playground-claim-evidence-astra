@@ -1,6 +1,6 @@
 # Claim Evidence · 可回查的微型出版物
 
-版本 1.0.0 ｜ Python 3.10+ ｜ 离线运行 ｜ [问题反馈](https://github.com/handsometaozui/playground-claim-evidence-astra/issues)
+版本 1.0.1 ｜ Python 3.10+ ｜ 离线运行 ｜ [问题反馈](https://github.com/handsometaozui/playground-claim-evidence-astra/issues)
 
 从一个数值回到测量对象、条件、原句、物理页和论文版本。每条断言有独立的局部标识，带有未解决风险的草稿留在工作区。使用者可以只取 JSONL，也可以把每条记录的四个命名图放入 RDF 数据库。
 
@@ -67,6 +67,10 @@ python3 nano.py --base study check
 索引和合同辅助模块沿用同一作者的 [Parallel Paper](https://github.com/handsometaozui/playground-parallel-paper-astra)。其余模块为本题编写。文件路径相对输入根。按路径排序分配 D1、D2 等文档号，块号为本次索引顺序。跨版本用文件指纹、页和引文复查，不能硬编码运行时块号。
 
 每次 put 写整条断言，变更保存到 work/revision-*.json。重放应使用同样的原文、解析器、scan 参数及批次顺序。--reset 会清空项目状态和同名输出，保留历史时使用新目录。成功生成草稿不等于完成，检查输出状态及 audit。check 碰到硬错误、未核实的提示或导出不一致返回非零。最后如手工适配合同，另核对自定义字段，后续 put 会重建结果。
+
+1.0.1 支持用 python3 -I 启动 nano.py。只读安装时，所有临时文件与案例结果仍在项目目录。scan 首次失败会尽量写入带原因的 unable 记录。page 失败时报告文件、物理页与读取原因，可继续读取其他材料。若安装目录变动或脚本依赖缺失，先运行 vocab 核查入口。
+
+coverage 推荐写成问题到 ID 数组的映射，空数组或引用未导出的 ID 会导致检查失败。未报告项请给出有理由的 gap ID。旧版自由文本说明仅供阅读。引用单条记录优先使用 @id:A1。若原始断言 ID 正好为 claims，用 @id:claims 取该条，@claims 仍表示整个已导出断言列表。更新版本将改变内容标识，请连同原稿和版本归档导出文件。
 
 ## 字段字典
 

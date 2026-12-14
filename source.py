@@ -26,6 +26,8 @@ def render(p, page, dest):
     else:
         import fitz
         with fitz.open(p) as doc:
+            if doc.needs_pass:raise ValueError('encrypted PDF')
+            if not 1<=page<=len(doc):raise ValueError('page outside document')
             doc[page-1].get_pixmap(matrix=fitz.Matrix(2,2)).save(str(dest)+'.png')
     return Path(str(dest)+'.png')
 

@@ -11,6 +11,8 @@ description: 从实际论文、图表、科研段落和 JSON 材料构建或复�
 
 读 `/input/task.md`、`/input/case.json` 的原始 output_contract、case_id、问题和边界。先列文件，检查原文版本、指定章节、证据粒度、语言、数量、标识符和额外文件名。大 JSON 可逐字段读。不要依赖领域标签。每次 shell 调用都用脚本完整路径。
 
+工作目录只用 /app/work，保留 /app/output 下的阶段结果。若脚本在隔离环境启动，可用 `python3 -I /skills/weekly-skill/nano.py vocab` 检查依赖。若渲染失败，核对文件、页码、工具和权限，能读取的部分继续处理，受阻部分写明依据缺口。纯知识问答不主动构建数据集。
+
 ```bash
 ls -R /input
 cat /input/task.md
@@ -55,6 +57,8 @@ JSON
 - inferred 要 derivation 与非 observed 模态。conflict 须反证和 uncertainty，置信不高于 medium。gap 的 basis 可用 not_reported、unsupported、unreadable、out_of_scope，须有 statement、scope 和 why。gap 不进入 RDF。用顶层 remove 数组移除误建 ID，用 limits 列出全部现存限制。
 
 ## 4　核验实际输出
+
+coverage 各题写非空 ID 数组，每项须指向已导出的断言或明确的 gap。按原始 ID 引用单条时用 `@id:A1`。例如 ID 为 claims 的记录使用 `@id:claims`，集合仍用 `@claims`。重建后查未解析引用。
 
 ```bash
 python3 /skills/weekly-skill/nano.py check

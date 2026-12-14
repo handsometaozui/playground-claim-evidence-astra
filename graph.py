@@ -2,7 +2,7 @@
 import json, hashlib, re
 from collections import defaultdict
 
-VERSION='1.0.0'
+VERSION='1.0.1'
 NP='http://www.nanopub.org/nschema#'
 PROV='http://www.w3.org/ns/prov#'
 RDF='http://www.w3.org/1999/02/22-rdf-syntax-ns#'
